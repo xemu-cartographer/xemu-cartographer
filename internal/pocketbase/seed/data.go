@@ -14,7 +14,7 @@ type seedUser struct {
 }
 
 var users = []seedUser{
-	{Email: "admin@dev.com", Password: "admin123", Username: "admin", IsAdmin: true},
+	{Email: "alice@dev.com", Password: "password1234", Username: "admin", IsAdmin: true},
 }
 
 func init() {

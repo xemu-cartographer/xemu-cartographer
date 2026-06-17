@@ -32,7 +32,7 @@ const ADMIN_RECORD = {
 	id: 'test-admin',
 	collectionId: '_pb_users_auth_',
 	collectionName: 'users',
-	email: 'admin@dev.com',
+	email: 'alice@dev.com',
 	emailVisibility: true,
 	verified: true,
 	username: 'admin',
