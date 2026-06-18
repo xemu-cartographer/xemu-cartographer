@@ -52,8 +52,12 @@ func main() {
 			return err
 		}
 
+		// A seed failure aborts startup with a non-zero exit. PocketBase ignores
+		// the error returned from this hook (it prints but does not set the exit
+		// code), so surface it here via log.Fatal. Safe at this point — no bot,
+		// hub, or goroutines have started yet.
 		if err := seed.Run(app); err != nil {
-			return err
+			log.Fatalf("seed: %v", err)
 		}
 
 		// Register snapshot hooks AFTER seeding so the seeder's own writes don't

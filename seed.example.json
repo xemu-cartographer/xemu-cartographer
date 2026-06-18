@@ -1,0 +1,13 @@
+[
+  {
+    "collection": "users",
+    "records": [
+      {
+        "id": "alicedev0000001",
+        "email": "alice@dev.com",
+        "password": "password1234",
+        "username": "alice"
+      }
+    ]
+  }
+]

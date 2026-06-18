@@ -13,6 +13,9 @@ vendor/
 pb_data/
 pb_public/
 
+# Dev seed: local override is personal; seed.example.json is committed
+/seed.local.json
+
 # Containers — dev-only PB seed snapshot, plus legacy JSON state file
 containers/dev-seed.json
 containers/state.json
