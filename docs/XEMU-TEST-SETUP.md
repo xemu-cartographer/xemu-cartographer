@@ -20,6 +20,10 @@
 > **4-player splitscreen = ONE xemu with 4 pads.** You do **not** need the fleet
 > or system-link for it — one instance, four virtual controllers. The fleet (4
 > instances) is for multi-console / cross-instance work.
+>
+> **Fast path:** for a local CE/H2 instance with N TOML-bound controllers, just run
+> `scripts/runtime/xemu-test-harness.sh` (§A.1). First read §0.5 — it explains why
+> xemu must run **visible + foreground**, not detached.
 
 ---
 
@@ -27,10 +31,16 @@
 
 These are non-obvious and cost real time when missed:
 
-- **Display:** launch with `DISPLAY=:0 SDL_VIDEODRIVER=x11` and
-  `XAUTHORITY=/run/user/1000/xauth_wnKXpc` so xemu renders into the KDE Xwayland
-  session and is screenshot-able. (Wayland portal can't reliably grab xemu's GL
-  surface — see offset-mapper `docs/RUNTIME-PASS-*`.)
+- **Display:** launch with `DISPLAY=:0 SDL_VIDEODRIVER=x11` and a valid
+  `XAUTHORITY` so xemu renders into the KDE Xwayland session and is
+  screenshot-able. **The `xauth_*` filename is per-login — do not hard-code it.**
+  Run from your graphical session so it's inherited, or point at the newest one:
+  `XAUTHORITY=$(ls -t /run/user/$UID/xauth_* | head -1)`. (The harness in §A.1 does
+  this automatically.) Wayland portal can't reliably grab xemu's GL surface — see
+  offset-mapper `docs/RUNTIME-PASS-*`.
+- **Don't launch xemu/pads detached.** Detached (`setsid`) processes get killed by
+  the Cowork harness teardown (`SIGSTKFLT`/144 — see §0.5). Launch xemu **visible +
+  foreground** from your desktop session instead (§0.5, §A.1).
 - **QMP:** per-instance **unix** socket on the command line, not in the TOML:
   `-qmp unix:/tmp/xemu-qmp-<N>.sock,server,nowait`. Cartographer + the runtime
   scripts both key off this socket path.
@@ -52,6 +62,190 @@ These are non-obvious and cost real time when missed:
 Prereqs: `xemu` on PATH, `python-evdev` (`python3 -c "import evdev"`), `xdotool`
 + ImageMagick (`import`), and the game ISO at
 `../halo-offset-mapper/xbe-dropzone/Halo CE.iso` (or `Halo 2.iso`).
+
+---
+
+## 0.5 The detached-process "controller killer" — and the visible-window rule (READ THIS)
+
+**Symptom.** Since this boot, virtual uinput pads and xemu instances launched
+**detached** (`setsid`, backgrounded to outlive a Cowork task) get killed shortly
+after the launching command returns — `SIGSTKFLT` / exit 144 (or `SIGTERM` /
+exit 143 in some sessions).
+
+**What it is — and is NOT (investigated 2026-06-25).** It is **not** a watchdog on
+this machine, and **not** anything one of our tasks installed. There is no systemd
+unit (system or `--user`), no cron/`at` job, no `systemd.path`/timer, no udev
+`RUN+=` rule, no inotify monitor, and no daemon hunting input processes. The past
+"remove all the controllers" tasks ran one-shot `pkill`s and left **zero**
+persistent residue — verified: nothing under `/etc/systemd`, `~/.config/systemd`,
+cron, or udev references uinput/xemu/controllers. The only `uinput` udev rule is
+OpenLinkHub setting node permissions, and OpenLinkHub isn't even running. A
+detached pad created in a clean, fast-returning shell **survives** here today
+(it reparents to `systemd --user` and lives).
+
+The signal comes from the **Cowork / Claude-Code agent harness itself** — its
+per-Bash-call process-tree teardown. When a Bash tool call ends, and especially
+when it is force-terminated because a process outlived the call, the harness
+signals the **whole descendant tree of that call**, and that reaches
+`setsid`-detached children too (empirically confirmed: a timed-out call delivered
+the teardown signal to *both* grouped and detached children at the same instant).
+So this is a property of the **live Cowork session**, not of the box — it installs
+nothing and does not survive a reboot. The scratch campaign reached the same
+conclusion; see `cepad.py` / `cebatch.py`: *"The Cowork sandbox kills a persistent
+uinput device, but tolerates one created and destroyed within a single foreground
+command."*
+
+**The fix is to stop fighting it — don't detach.** The documented default is now:
+
+> **Launch xemu as a normal, VISIBLE window in the FOREGROUND from your graphical
+> session — never `setsid`/detached — and bind controllers via the TOML at launch.**
+
+A foreground child of your own shell is never part of a Cowork Bash call's
+teardown, so the killer never applies. The visible window's resource cost is
+negligible; to clamp it further use the **null renderer** (`-display none`) or
+`egl-headless`. The harness in §A does exactly this.
+
+If you *must* run something detached from inside a Cowork call, harden it the
+proven way — block the teardown signals, which survives `execvp`:
+`signal.pthread_sigmask(signal.SIG_BLOCK, {SIGTERM, SIGSTKFLT, SIGINT, SIGHUP, SIGQUIT, SIGPIPE})`
+(`scripts/runtime/padpool.py` does this by default; scratch `runxemu.py` relies on
+the mask surviving into xemu). Stop a hardened process with its control FIFO
+(`echo quit > …/control.fifo`) or `SIGKILL` — a plain `kill`/`SIGTERM` is blocked
+by design.
+
+---
+
+## A. Controller binding via the xemu TOML (the reliable way)
+
+Bind host controllers to xemu's four Xbox ports **in the TOML config**, then launch
+xemu pointed at that TOML. This is deterministic — far better than hot-plugging a
+uinput pad and hoping xemu auto-grabs it. Verified against **xemu 0.8.136**; every
+key below is present in that binary's config schema.
+
+**Single controller (port 1):**
+
+```toml
+[input]
+auto_bind = false                 # don't let xemu grab the first pad it sees
+background_input_capture = true   # read the pad even when the window isn't focused
+
+[input.bindings]
+port1_driver = 'usb-xbox-gamepad' # emulated Xbox peripheral on that port
+port1 = '030081b85e0400008e02000001040000'   # <- SDL GUID of the host controller
+```
+
+`portN` takes the **SDL joystick GUID** of the host device (or the literal
+`'keyboard'`). `portN_driver` is the emulated Xbox peripheral — `usb-xbox-gamepad`
+(Controller-S is `usb-xbox-gamepad-s`). Ports run **1–4** (`port1`..`port4`,
+`port1_driver`..`port4_driver`).
+
+**N controllers (e.g. 4-player splitscreen on ONE instance):** give each port a
+**distinct** GUID, and list each under `gamepad_mappings`:
+
+```toml
+[input]
+auto_bind = false
+background_input_capture = true
+gamepad_mappings = [
+  { gamepad_id = '030081b85e0400008e02000001040000' },   # port 1
+  { gamepad_id = '030081b85e0400008e02000002040000' },   # port 2
+  { gamepad_id = '030081b85e0400008e02000003040000' },   # port 3
+  { gamepad_id = '030081b85e0400008e02000004040000' },   # port 4
+]
+
+[input.bindings]
+port1_driver = 'usb-xbox-gamepad'
+port1 = '030081b85e0400008e02000001040000'
+port2_driver = 'usb-xbox-gamepad'
+port2 = '030081b85e0400008e02000002040000'
+port3_driver = 'usb-xbox-gamepad'
+port3 = '030081b85e0400008e02000003040000'
+port4_driver = 'usb-xbox-gamepad'
+port4 = '030081b85e0400008e02000004040000'
+```
+
+**Where the GUIDs come from.** For a Linux evdev/uinput pad the SDL3 GUID is
+deterministic from the device's bus / name / vendor / product / **version**:
+
+```
+0300 81b8 5e040000 8e020000 <ver_le> 0000
+ │    │      │        │         │      └ trailing pad
+ │    │      │        │         └ USB version, little-endian (the only field that
+ │    │      │        │           varies between our otherwise-identical pads)
+ │    │      │        └ product 0x028e (LE)
+ │    │      └ vendor 0x045e (LE)
+ │    └ CRC16 of the name "Microsoft X-Box 360 pad"
+ └ bus 0x03 (USB), LE
+```
+
+So two uinput pads that differ **only** in their USB `version` field get different
+GUIDs — that is how you make N distinct pads for N ports. `padpool.py` creates them
+at versions `0x0401, 0x0402, …` (port N → `0x0400 + N`) and derives the exact GUIDs
+for you. (Other GUID namespaces live on this box: the physical pad `0x0114`, the H2
+fleet `0x0201..0x0208`, the CE single pad `0x0301` — `0x04NN` avoids them all.)
+
+> `gamepad_mappings` is only needed when SDL doesn't already recognise the device.
+> Our pads present as a real Xbox 360 controller (VID `0x045e`/PID `0x028e`), which
+> SDL maps from its built-in DB, so `{ gamepad_id = … }` is belt-and-suspenders —
+> harmless to include. `auto_bind = false` is the load-bearing key: it stops xemu
+> grabbing some *other* pad into a port you meant to bind explicitly.
+
+### A.1 Reusable harness — `scripts/runtime/xemu-test-harness.sh`
+
+One command creates N hardened virtual pads, writes a TOML binding them to ports
+1..N, launches xemu **visible + foreground**, and removes the pads when xemu exits.
+
+```sh
+# 4 visible controllers, Halo CE, merged onto your existing config:
+scripts/runtime/xemu-test-harness.sh -n 4 \
+    -t ~/.local/share/xemu/xemu/xemu.toml \
+    -d "$HOME/repos/halo-offset-mapper/iso/Halo CE.iso"
+```
+
+Run it **from your graphical session** (it inherits `DISPLAY`/`XAUTHORITY`, falling
+back to `:0` + the newest `/run/user/$UID/xauth_*`). It blocks while the xemu window
+is open; close xemu (or Ctrl-C) and an exit trap tears the pads down.
+
+| flag | meaning |
+|---|---|
+| `-n N` | controllers/ports to create + bind (1–4, default 1) |
+| `-t FILE` | base xemu TOML to merge the binds into (default `~/.local/share/xemu/xemu/xemu.toml`) |
+| `-d FILE` | disc image → `[sys.files].dvd_path` |
+| `--hdd FILE` | hdd image → `[sys.files].hdd_path` (pick a CE-installed HDD) |
+| `-q SOCK` | add `-qmp unix:SOCK,server,nowait` (for cartographer's scraper, §4) |
+| `--null` | null renderer (`-display none`) — clamp resources, no window |
+| `--render egl-headless` | offscreen GL, no window, still QMP-screenshot-able |
+| `--display :N` | X display (default `$DISPLAY`, else `:0`) |
+| `--name NAME` | instance name / idempotency key (default `cart-test`) |
+| `--detach-pads` | start the pad pool detached + hardened (legacy; default is attached) |
+| `--keep` | leave pads up on exit (debugging) |
+| `--dry-run` | create pads, build the TOML, print the xemu command, then clean up — no launch |
+
+It is **idempotent**: a second run with the same `--name` clears the previous run's
+pads/sockets first. It builds an *effective* TOML in the run dir — your base config
+is copied, any existing `[input]`/`[input.bindings]` is stripped, and the fresh
+N-pad binding (plus optional `dvd_path`/`hdd_path`) is appended — so your real
+`xemu.toml` is never mutated.
+
+**Driving the pads.** Each pad has a command FIFO (`…/p<port>.fifo`) with the same
+vocabulary as `cepad.py` / `padfleet.py` (`a b x y lb rb back start guide ls rs`,
+`up down left right`, `rt/lt <0-255>`, `move/bwd/sl/sr <s>`,
+`looku/lookd/lookl/lookr <s>`, `aimstep`, `fire`, `nade`, `fwdfire`, `hold`,
+`neutral`), e.g. `echo a > "$RUNDIR/p1.fifo"`.
+
+`padpool.py` also works **standalone** to just hold N pads up and print the
+`[input]` block for any TOML:
+
+```sh
+python3 scripts/runtime/padpool.py --count 4 --rundir /run/user/$UID/pads
+cat /run/user/$UID/pads/binds.toml             # ready-to-paste [input] block
+echo quit > /run/user/$UID/pads/control.fifo   # stop + remove the pads
+```
+
+> **Live xemu launch needs Stewart's graphical session.** Everything offline was
+> verified (pad creation + GUIDs, the TOML merge parses correctly, pad teardown);
+> the actual visible-window launch must be run from the desktop session, since a
+> Cowork Bash call can't hold a foreground xemu window open.
 
 ---
 
@@ -97,8 +291,15 @@ hdd_path = '/home/stew/.local/share/xemu/xemu/hdd2.qcow2'   # a Halo-installed H
 
 ## 3. 4-player splitscreen on ONE instance
 
+> **Shortcut:** `scripts/runtime/xemu-test-harness.sh -n 4 -d ".../Halo CE.iso"`
+> does all of 3.1–3.2 for you (creates 4 pads, writes the binding TOML, launches
+> xemu **visible + foreground**, cleans up on exit). The manual recipe below is
+> kept for when you want fleet pads or fine control. See §A.1.
+
 Splitscreen needs **4 controllers on ports 1–4 of one xemu**. The pad fleet
 already creates 8 distinct-GUID virtual pads; bind four of them to one instance.
+(`padpool.py` from §A.1 is the cartographer-local equivalent — N pads at versions
+`0x04NN`, hardened, with the binding TOML emitted for you.)
 
 **3.1 Start the pad fleet** (once; creates the uinput pads + FIFOs):
 
@@ -162,13 +363,19 @@ dvd_path = '/home/stew/repos/halo-offset-mapper/xbe-dropzone/Halo CE.iso'
 > manifest to be safe. Remove the spaces in `gamepad_id` if your xemu build wants
 > them unspaced (match what `make_tomls.py` emits — it writes them unspaced).
 
-Launch it (adapt `launch.sh`, or directly):
+Launch it **in the foreground from your graphical session** (not `&`/`setsid` — see
+§0.5). Let `XAUTHORITY` be inherited, or resolve the current one:
 
 ```sh
-DISPLAY=:0 SDL_VIDEODRIVER=x11 XAUTHORITY=/run/user/1000/xauth_wnKXpc \
-  xemu -config_path ~/.local/share/xemu/xemu/xemu-ss.toml \
-       -qmp unix:/tmp/xemu-qmp-1.sock,server,nowait -name ce-splitscreen &
+DISPLAY=:0 SDL_VIDEODRIVER=x11 \
+XAUTHORITY="${XAUTHORITY:-$(ls -t /run/user/$UID/xauth_* | head -1)}" \
+  xemu -config_path ~/.local/share/xemu/xemu/xemu-ss.toml -display sdl \
+       -qmp unix:/tmp/xemu-qmp-1.sock,server,nowait -name ce-splitscreen
 ```
+
+(The pads must be alive when xemu starts. If you used `padpool.py`/the harness they
+already are; if you used the fleet's `padfleet.py`, keep it running. Add `--null`
+i.e. `-display none` to clamp resources if you don't need the window.)
 
 **3.3 Drive the match.** Boot to the Halo CE main menu, then build the
 splitscreen lobby by writing to the pad FIFOs, **screenshotting between steps**
