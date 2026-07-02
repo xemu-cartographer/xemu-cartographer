@@ -86,11 +86,17 @@ export interface PlayerColor {
 	label: string;
 }
 
-/** Accent colour + label for a player. Team games theme by TEAM (the
- * competitive convention — teammates share a colour); FFA themes by the
- * player's own ARMOUR colour so each split-screen seat is visually distinct.
- * `palette` is injectable so H2 can pass its own armour palette (game-agnostic);
- * defaults to Halo: CE. */
+/** Accent colour + label for a player.
+ *
+ * THE TEAM-COLOUR RULE (CE and H2 behave the same): in TEAM games every
+ * teammate wears the SAME team armor colour, so colour cannot distinguish
+ * teammates — it signals AFFILIATION only, and identity comes from the emblem
+ * avatar + gamertag on the plate. In FFA each player's own armour colour is
+ * distinct, so colour doubles as identity there. This function returns the
+ * affiliation accent (team colour in team games, armour colour in FFA);
+ * buildViewports derives the identity-side colouring (`nameColor`) from the
+ * same branch. `palette` is injectable so H2 can pass its own armour palette
+ * (game-agnostic); defaults to Halo: CE. */
 export function playerColor(
 	team: number,
 	armorColor: number,
@@ -126,9 +132,19 @@ export interface ViewportPlayer {
 	anchor: Anchor;
 	name: string;
 	team: number;
-	/** Accent hex (team colour for team games, armour colour for FFA). */
+	/** AFFILIATION accent hex (team colour for team games, armour colour for
+	 * FFA) — drives the plate's accent stripe. */
 	color: string;
 	colorLabel: string;
+	/** IDENTITY colour for the gamertag text: the player's own armour colour in
+	 * FFA (distinct per seat), neutral white in team games (teammates share the
+	 * team colour, so the name must not pretend to disambiguate — the avatar +
+	 * tag do). */
+	nameColor: string;
+	/** Profile avatar image URL (the PB-cached render for this gamertag, or a
+	 * mock data URI), null when the caller supplies none — the plate then shows
+	 * its generic monogram fallback. */
+	avatar: string | null;
 
 	// Live (tick) — only meaningful when the VM's `hasTick` is true.
 	alive: boolean;
@@ -173,6 +189,11 @@ export interface ScreenOverlayVM {
 export interface BuildViewportsOptions {
 	/** Armour palette for FFA theming. Defaults to Halo: CE. */
 	palette?: PaletteColor[];
+	/** Resolves a gamertag to its avatar image URL — the live page points this
+	 * at /api/public/avatars/{name} (the PB-cached render-on-change file), the
+	 * mock supplies data URIs. Return null for "no avatar" (generic fallback).
+	 * Injected so the builder stays IO-free. */
+	avatarFor?: (name: string) => string | null;
 }
 
 /** Project the live `game` roster + latest `tick` into per-viewport render data.
@@ -230,6 +251,11 @@ export function buildViewports(
 			team: p.team,
 			color: col.hex,
 			colorLabel: col.label,
+			// Team games: colour = affiliation only; the name stays neutral and
+			// identity rides on the avatar + tag. FFA: the armour colour IS the
+			// player's identity, so the name wears it.
+			nameColor: isTeamGame ? '#f5f7fa' : col.hex,
+			avatar: opts.avatarFor ? opts.avatarFor(p.name) : null,
 			alive: t ? t.alive : true,
 			respawnSeconds: t?.respawn_in_ticks != null ? Math.ceil(t.respawn_in_ticks / 30) : null,
 			health: t ? clamp01(t.health) : 0,
@@ -292,8 +318,17 @@ function mockCount(n: number): number {
 
 const clampFrac = (n: number) => (n < 0 ? 0 : n > 1 ? 1 : n);
 
-/** Mock `game` payload for an N-player local FFA. */
-export function mockScreenGame(players: number, frame = 0): GamePayload {
+/** Mock team for a seat in team mode: 2p = red vs blue (1v1), 3–4p = seat
+ * pairs (0,1 red / 2,3 blue) so the shared-team-colour rule is visible. */
+function mockTeamOf(count: number, i: number): number {
+	return count <= 2 ? i : Math.floor(i / 2);
+}
+
+/** Mock `game` payload for N local seats. Default is an FFA rumble (distinct
+ * armour colours = per-player identity); `team = true` stages a team game so
+ * previews exercise the shared-team-colour rule — same accent for teammates,
+ * identity via avatar + gamertag. */
+export function mockScreenGame(players: number, frame = 0, team = false): GamePayload {
 	const count = mockCount(players);
 	const seats = Array.from({ length: count }, (_, i) => i);
 	return {
@@ -304,16 +339,23 @@ export function mockScreenGame(players: number, frame = 0): GamePayload {
 		iterations: 1,
 		config: {
 			gametype: 'slayer',
-			variant_name: 'Rumble Pit',
-			is_team_game: false,
-			score_limit: 25,
+			variant_name: team ? 'Team Slayer' : 'Rumble Pit',
+			is_team_game: team,
+			score_limit: team ? 50 : 25,
 			time_limit_ticks: 0
 		},
-		team_scores: [],
+		team_scores: team
+			? [
+					{ team: 0, score: 31 + Math.floor(frame / 40) },
+					{ team: 1, score: 27 + Math.floor(frame / 47) }
+				]
+			: [],
 		players: seats.map((i) => ({
 			index: i,
 			name: MOCK_NAMES[i],
-			team: i, // FFA — each seat its own team index (unused for theming)
+			// FFA: each seat its own team index (unused for theming). Team mode:
+			// the shared-affiliation assignment above.
+			team: team ? mockTeamOf(count, i) : i,
 			armor_color: MOCK_ARMOR[i],
 			score: 8 + i * 2 + Math.floor(frame / 40),
 			kills: 8 + i * 2 + (i === 0 ? Math.floor(frame / 40) : 0),
@@ -401,4 +443,35 @@ export function mockScreenTick(players: number, frame = 0): TickPayloadV2 {
 		},
 		locals: []
 	};
+}
+
+// Per-seat mock avatar marks — ORIGINAL abstract glyphs (not the game emblems:
+// a data-URI <img> can't load the external mask PNGs the real compositor uses,
+// and the live path serves the PB-cached render anyway). Distinct shape + the
+// seat's armour colour so the previews show identity landing per viewport.
+const MOCK_AVATAR_GLYPHS = [
+	'<path d="M50 16 84 50 50 84 16 50Z"/>', // diamond
+	'<path d="M50 18a32 32 0 1 0 0 64 32 32 0 0 0 0-64Zm0 16a16 16 0 1 1 0 32 16 16 0 0 1 0-32Z"/>', // ring
+	'<path d="M50 16 86 78H14Z"/>', // delta
+	'<path d="M38 16h24v22h22v24H62v22H38V62H16V38h22Z"/>' // cross
+];
+
+/** Mock avatar for seat `i` as a self-contained data URI. */
+export function mockAvatarDataURI(i: number, palette: PaletteColor[] = CE_COLORS): string {
+	const seat = ((Math.trunc(i) % 4) + 4) % 4;
+	const len = palette.length;
+	const hex = palette[((MOCK_ARMOR[seat] % len) + len) % len].hex;
+	const svg =
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">` +
+		`<rect width="100" height="100" fill="#141821"/>` +
+		`<g fill="${hex}">${MOCK_AVATAR_GLYPHS[seat]}</g>` +
+		`</svg>`;
+	return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+/** Mock avatarFor for buildViewports: resolves the mock roster names back to
+ * their seat's data-URI mark. Unknown names → null (generic fallback path). */
+export function mockAvatarFor(name: string): string | null {
+	const i = MOCK_NAMES.indexOf(name);
+	return i >= 0 ? mockAvatarDataURI(i) : null;
 }

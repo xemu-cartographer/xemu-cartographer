@@ -1,7 +1,13 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
 	import { createOverlayFeed } from '$lib/stores/overlay-feed.svelte';
-	import { buildViewports, mockScreenGame, mockScreenTick } from '$lib/utils/overlay-viewports';
+	import {
+		buildViewports,
+		mockAvatarFor,
+		mockScreenGame,
+		mockScreenTick
+	} from '$lib/utils/overlay-viewports';
+	import { apiBaseURL } from '$lib/utils/api-base';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -10,11 +16,34 @@
 	let frame = $state(0);
 	let mockTimer: ReturnType<typeof setInterval> | null = null;
 
+	// Avatar sources: live resolves the gamertag against the PB-cached
+	// render-on-change avatar (the /api/public/avatars route 302s to the file);
+	// mock supplies self-contained data-URI marks. Either way the <img> below
+	// is the single render path — a load error flips to the monogram fallback.
+	const liveAvatarFor = (name: string) =>
+		`${apiBaseURL()}/api/public/avatars/${encodeURIComponent(name)}`;
+
+	// Per-player-index "avatar failed to load" flags (unknown tag / no profile /
+	// server missing). Reset when the roster identity changes so a mid-match
+	// join retries its fetch.
+	let avatarFailed = $state<Record<number, boolean>>({});
+
 	// Live path reads the WS feed; mock path drives a local frame counter so
 	// vitals wobble and scores creep (the preview looks alive) with no socket.
-	const game = $derived(data.mock ? mockScreenGame(data.players, frame) : feed.game);
+	const game = $derived(data.mock ? mockScreenGame(data.players, frame, data.team) : feed.game);
 	const tick = $derived(data.mock ? mockScreenTick(data.players, frame) : feed.tick);
-	const vm = $derived(buildViewports(game, tick));
+	const vm = $derived(
+		buildViewports(game, tick, { avatarFor: data.mock ? mockAvatarFor : liveAvatarFor })
+	);
+
+	// Clear the failure flags whenever the roster IDENTITY changes (not every
+	// tick — the derived string only propagates on value change), so a new
+	// player in a seat retries the avatar fetch.
+	const rosterKey = $derived(vm.players.map((p) => `${p.index}:${p.name}`).join('|'));
+	$effect(() => {
+		void rosterKey;
+		avatarFailed = {};
+	});
 
 	onMount(() => {
 		if (data.mock) {
@@ -94,7 +123,22 @@
 					style="--accent: {p.color}"
 				>
 					<div class="name-row">
-						<span class="pname">{p.name}</span>
+						{#if p.avatar && !avatarFailed[p.index]}
+							<!-- The PB-cached profile avatar (or a mock data URI). A failed
+							     load (no profile / unknown tag) flips to the monogram. -->
+							<img
+								class="avatar"
+								src={p.avatar}
+								alt=""
+								draggable="false"
+								onerror={() => (avatarFailed[p.index] = true)}
+							/>
+						{:else}
+							<span class="avatar mono" aria-hidden="true">
+								{p.name.trim().slice(0, 1).toUpperCase() || '?'}
+							</span>
+						{/if}
+						<span class="pname" style="color: {p.nameColor}">{p.name}</span>
 						<span class="pips">
 							{#if p.hasOvershield}<span class="pip os" title="Overshield">OS</span>{/if}
 							{#if p.hasCamo}<span class="pip camo" title="Camo">C</span>{/if}
@@ -228,8 +272,31 @@
 
 	.name-row {
 		display: flex;
-		align-items: baseline;
+		/* center (not baseline): the row mixes the avatar box with text. */
+		align-items: center;
 		gap: 0.4em;
+	}
+	/* Compact identity avatar — the PB-cached profile render (emblem/monogram
+	   SVG) or the generic-initial fallback. Sized in em so it scales with the
+	   plate/region. */
+	.avatar {
+		width: 1.55em;
+		height: 1.55em;
+		flex-shrink: 0;
+		border-radius: 0.22em;
+		background: rgba(255, 255, 255, 0.08);
+		box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18) inset;
+		object-fit: cover;
+	}
+	.avatar.mono {
+		display: grid;
+		place-items: center;
+		/* no font-size override — width/height are em-based, so changing the
+		   font here would shrink the box relative to the <img> variant. */
+		font-weight: 700;
+		line-height: 1;
+		color: #e6ebf2;
+		background: rgba(255, 255, 255, 0.12);
 	}
 	.pname {
 		font-weight: 700;
@@ -239,7 +306,8 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
-		color: var(--accent);
+		/* colour is inline per player: armour hex in FFA (identity), neutral
+		   white in team games (colour = affiliation only, on the accent bar). */
 		text-shadow:
 			0 0.06em 0.12em rgba(0, 0, 0, 0.95),
 			0 0 0.4em rgba(0, 0, 0, 0.6);

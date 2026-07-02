@@ -43,6 +43,9 @@ func registerGamertagsCollection(app *pocketbase.PocketBase) error {
 		if err := migrateGamertagsBlockedToStatus(app); err != nil {
 			return err
 		}
+		if err := ensureGamertagsAvatarField(app); err != nil {
+			return err
+		}
 		return reconcileGamertagsRules(app)
 	}
 
@@ -77,6 +80,7 @@ func registerGamertagsCollection(app *pocketbase.PocketBase) error {
 			Name:   "status",
 			Values: gamertagsStatusValues,
 		},
+		gamertagsAvatarField(),
 		&core.AutodateField{
 			Name:     "created",
 			OnCreate: true,
@@ -180,6 +184,40 @@ func migrateGamertagsBlockedToStatus(app *pocketbase.PocketBase) error {
 		}
 	}
 
+	return nil
+}
+
+// gamertagsAvatarField is the M29 cached profile-avatar image — the
+// render-on-change SVG the gamertag_avatar hook regenerates whenever the
+// owner's CE/H2 profile appearance (or the tag itself) changes, so viewer
+// surfaces (the screen-overlay nameplates) fetch a static file instead of
+// re-rendering appearance bytes client-side every tick. Deliberately NOT
+// Protected: it's cosmetic art, and the anonymous overlay path (an OBS browser
+// source holding only an overlay token) must be able to fetch it through
+// /api/public/avatars/{gamertag} → the plain PB file URL.
+func gamertagsAvatarField() *core.FileField {
+	return &core.FileField{
+		Name:      "avatar",
+		MaxSelect: 1,
+		MaxSize:   512 << 10, // emblem SVGs are ~10–40 KB; generous headroom
+		MimeTypes: []string{"image/svg+xml", "image/png", "image/webp"},
+	}
+}
+
+// ensureGamertagsAvatarField adds the M29 avatar field to a pre-existing
+// gamertags collection. Idempotent — a no-op once the field exists.
+func ensureGamertagsAvatarField(app *pocketbase.PocketBase) error {
+	col, err := app.FindCollectionByNameOrId("gamertags")
+	if err != nil {
+		return err
+	}
+	if col.Fields.GetByName("avatar") != nil {
+		return nil
+	}
+	col.Fields.Add(gamertagsAvatarField())
+	if err := app.Save(col); err != nil {
+		return fmt.Errorf("M29: add gamertags.avatar field: %w", err)
+	}
 	return nil
 }
 

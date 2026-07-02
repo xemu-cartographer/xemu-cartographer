@@ -124,7 +124,7 @@ export const STREAM_ASSETS: StreamAsset[] = [
 		id: 'screen',
 		name: 'Screen overlay (split-screen)',
 		description:
-			'Composites directly OVER the game capture. Reads the live local player count + each seat’s viewport and drops a themed nameplate (gamertag, health/shields, score, weapon/ammo) into every split-screen region — 1p full, 2p top/bottom, 3–4p quadrants. Auto-repositions from the feed.',
+			'Composites directly OVER the game capture. Reads the live local player count + each seat’s viewport and drops a themed nameplate (profile avatar, gamertag, health/shields, score, weapon/ammo) into every split-screen region — 1p full, 2p top/bottom, 3–4p quadrants. Auto-repositions from the feed. Team games colour by team (identity via emblem avatar + tag); FFA colours per player.',
 		icon: LayoutGridIcon,
 		kind: 'overlay',
 		path: (i) => `/overlays/${i}/screen/`,

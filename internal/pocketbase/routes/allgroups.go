@@ -3,6 +3,7 @@ package routes
 import (
 	"github.com/Stewball32/xemu-cartographer/internal/pocketbase/routes/admin"
 	"github.com/Stewball32/xemu-cartographer/internal/pocketbase/routes/adminusers"
+	"github.com/Stewball32/xemu-cartographer/internal/pocketbase/routes/avatars"
 	"github.com/Stewball32/xemu-cartographer/internal/pocketbase/routes/containers"
 	"github.com/Stewball32/xemu-cartographer/internal/pocketbase/routes/lansaves"
 	"github.com/Stewball32/xemu-cartographer/internal/pocketbase/routes/overlays"
@@ -20,6 +21,7 @@ import (
 func registerAllGroups(se *core.ServeEvent) {
 	admin.RegisterAll(se)
 	adminusers.RegisterAll(se)
+	avatars.RegisterAll(se)
 	containers.RegisterAll(se)
 	lansaves.RegisterAll(se)
 	overlays.RegisterAll(se)

@@ -44,6 +44,9 @@ export const load: PageLoad = async ({ params, url, parent }) => {
 		mock: mockParam === '1' || mockParam === 'true',
 		scale: parseScale(url.searchParams.get('scale')),
 		players: parsePlayers(url.searchParams.get('players')),
+		/** Mock-only: `mode=team` stages a team game (shared team colours,
+		 * identity via avatar + gamertag) instead of the default FFA rumble. */
+		team: url.searchParams.get('mode') === 'team',
 		safe: parseSafe(url.searchParams.get('safe')),
 		fit: fit as 'fill' | 'contain',
 		debug: url.searchParams.get('debug') === '1'

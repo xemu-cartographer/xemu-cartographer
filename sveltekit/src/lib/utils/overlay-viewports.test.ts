@@ -4,6 +4,8 @@ import {
 	anchorFor,
 	playerColor,
 	buildViewports,
+	mockAvatarDataURI,
+	mockAvatarFor,
 	mockScreenGame,
 	mockScreenTick,
 	type ViewportRect
@@ -314,6 +316,46 @@ describe('buildViewports', () => {
 		expect(vm.players[0].color).toBe(teamMeta(1).color);
 	});
 
+	it('team games: colour is affiliation only — the name stays neutral', () => {
+		// Two teammates share the accent (team colour); their names are the same
+		// neutral white, NOT armour-coloured — identity rides on avatar + tag.
+		const g = game({
+			config: { gametype: 'slayer', is_team_game: true, score_limit: 50, time_limit_ticks: 0 },
+			players: [
+				rp({ index: 0, name: 'A', team: 0, is_local: true, local_index: 0, armor_color: 2 }),
+				rp({ index: 1, name: 'B', team: 0, is_local: true, local_index: 1, armor_color: 5 })
+			]
+		});
+		const vm = buildViewports(g, null);
+		expect(vm.players[0].color).toBe(vm.players[1].color); // shared affiliation
+		expect(vm.players[0].nameColor).toBe('#f5f7fa');
+		expect(vm.players[1].nameColor).toBe('#f5f7fa');
+	});
+
+	it('FFA: the armour colour is the identity — name wears it', () => {
+		const g = game({
+			players: [rp({ index: 0, name: 'A', is_local: true, local_index: 0, armor_color: 2 })]
+		});
+		const p = buildViewports(g, null).players[0];
+		expect(p.nameColor).toBe(CE_COLORS[2].hex);
+		expect(p.nameColor).toBe(p.color); // identity == accent in FFA
+	});
+
+	it('plumbs avatarFor through to each player; defaults to null', () => {
+		const g = game({
+			players: [
+				rp({ index: 0, name: 'A', is_local: true, local_index: 0 }),
+				rp({ index: 1, name: 'B', is_local: true, local_index: 1 })
+			]
+		});
+		const withAvatars = buildViewports(g, null, {
+			avatarFor: (name) => (name === 'A' ? `url:${name}` : null)
+		});
+		expect(withAvatars.players[0].avatar).toBe('url:A');
+		expect(withAvatars.players[1].avatar).toBeNull(); // resolver miss → fallback
+		expect(buildViewports(g, null).players[0].avatar).toBeNull(); // no resolver
+	});
+
 	it('has no tick vitals when no tick has arrived', () => {
 		const g = game({ players: [rp({ index: 0, is_local: true, local_index: 0 })] });
 		const vm = buildViewports(g, null);
@@ -357,5 +399,27 @@ describe('mock screen data', () => {
 		expect(vm.players[3].alive).toBe(false);
 		// seat 2 carries the overshield.
 		expect(vm.players[2].hasOvershield).toBe(true);
+	});
+
+	it('team mode stages 2v2 (4p) and 1v1 (2p) with shared team accents', () => {
+		const g4 = mockScreenGame(4, 0, true);
+		expect(g4.config?.is_team_game).toBe(true);
+		expect(g4.players.map((p) => p.team)).toEqual([0, 0, 1, 1]);
+		expect(g4.team_scores).toHaveLength(2);
+		expect(mockScreenGame(2, 0, true).players.map((p) => p.team)).toEqual([0, 1]);
+
+		const vm = buildViewports(g4, null);
+		expect(vm.players[0].color).toBe(vm.players[1].color); // teammates share
+		expect(vm.players[0].color).not.toBe(vm.players[2].color); // teams differ
+		expect(vm.players.every((p) => p.nameColor === '#f5f7fa')).toBe(true);
+	});
+
+	it('mock avatars are self-contained data URIs, distinct per seat', () => {
+		const uris = [0, 1, 2, 3].map((i) => mockAvatarDataURI(i));
+		expect(new Set(uris).size).toBe(4);
+		for (const u of uris) expect(u.startsWith('data:image/svg+xml,')).toBe(true);
+		// mockAvatarFor resolves the mock roster names; unknown names miss.
+		expect(mockAvatarFor('Stewball')).toBe(uris[0]);
+		expect(mockAvatarFor('nobody')).toBeNull();
 	});
 });
