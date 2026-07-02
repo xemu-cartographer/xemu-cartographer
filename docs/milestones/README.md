@@ -29,9 +29,10 @@ One markdown per milestone. Copy [`_template.md`](_template.md) when starting a 
 | M22  | [Moderation + audit log](M22-moderation-audit.md)                                           | Done        |
 | M23  | [Team membership workflows](M23-team-membership-workflows.md)                               | Done        |
 | M24  | [Remote game setup (controller-free lobby write)](M24-remote-game-setup.md)                 | Planned     |
-| M25  | [OBS spectator overlays (token-auth render pages)](M25-obs-overlays.md)                      | In progress |
-| M26  | [HDD copy-on-write overlay provisioning](M26-hdd-overlay-provisioning.md)                    | Done        |
-| M27  | [3D visualizer (live markers + real BSP geometry)](M27-3d-visualizer.md)                     | In progress |
+| M25  | [OBS spectator overlays (token-auth render pages)](M25-obs-overlays.md)                     | In progress |
+| M26  | [HDD copy-on-write overlay provisioning](M26-hdd-overlay-provisioning.md)                   | Done        |
+| M27  | [3D visualizer (live markers + real BSP geometry)](M27-3d-visualizer.md)                    | In progress |
+| M29  | [Split-screen screen overlay (on-capture, per-viewport)](M29-splitscreen-screen-overlay.md) | In progress |
 
 ## Status values
 

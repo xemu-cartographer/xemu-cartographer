@@ -16,6 +16,7 @@
 import {
 	ClockIcon,
 	GaugeIcon,
+	LayoutGridIcon,
 	LayoutListIcon,
 	MapIcon,
 	BoxIcon,
@@ -60,6 +61,11 @@ export interface StreamAsset {
  * anchor within the canvas; scenes fill it). Kept as a shared constant so the
  * common case is one token and a future odd-sized asset just sets its own. */
 const SOURCE_1080P: AssetAspect = { w: 16, h: 9, label: '1920×1080 · 16:9' };
+
+/** 4:3 browser source — the native Xbox output aspect. The split-screen screen
+ * overlay composites 1:1 over the game capture, so its source must be 4:3 (not
+ * the 16:9 default) for the viewport regions to line up with the capture. */
+const SOURCE_4X3: AssetAspect = { w: 4, h: 3, label: '1440×1080 · 4:3' };
 
 /** Instance name used for every mock preview — matches overlay-mock's
  * MOCK_INSTANCE. Any name works in mock mode (the URL instance is ignored). */
@@ -113,6 +119,19 @@ export const STREAM_ASSETS: StreamAsset[] = [
 		preview: true,
 		aspect: SOURCE_1080P,
 		obsHint: 'Transparent · anchor top-right'
+	},
+	{
+		id: 'screen',
+		name: 'Screen overlay (split-screen)',
+		description:
+			'Composites directly OVER the game capture. Reads the live local player count + each seat’s viewport and drops a themed nameplate (gamertag, health/shields, score, weapon/ammo) into every split-screen region — 1p full, 2p top/bottom, 3–4p quadrants. Auto-repositions from the feed.',
+		icon: LayoutGridIcon,
+		kind: 'overlay',
+		path: (i) => `/overlays/${i}/screen/`,
+		preview: true,
+		aspect: SOURCE_4X3,
+		obsHint: 'Transparent · 4:3 · align 1:1 over the capture',
+		note: 'Set the OBS browser source to 4:3 (e.g. 1440×1080) and match its transform to the game capture. Per-viewport safe-zones are data-driven now (?safe=) but the exact insets need live-rig tuning against CE’s in-game HUD. Game-agnostic: works for H2 split-screen once its scraper emits local_index.'
 	},
 	{
 		id: 'players',
