@@ -152,7 +152,11 @@ inject_sysfile dvd_path "$DISC"
 inject_sysfile hdd_path "$HDD"
 
 # --- 3. assemble the xemu command (visible window by default) -----------------
-DISPLAY_OPT=( -display sdl )
+# NOTE: this xemu build (0.8.136) compiles ONLY the 'none' and 'xemu' display
+# backends (verify: `xemu -display help`). Stock QEMU 'sdl'/'egl-headless' are
+# NOT available and abort with "Display 'sdl' is not available". The visible
+# window IS xemu's native 'xemu' display. (Live-launch fix 2026-06-29.)
+DISPLAY_OPT=( -display xemu )
 case "$RENDER" in
   none)         DISPLAY_OPT=( -display none );;
   egl-headless) DISPLAY_OPT=( -display egl-headless );;
