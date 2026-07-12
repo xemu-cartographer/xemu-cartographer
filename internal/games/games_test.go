@@ -48,9 +48,14 @@ func ensureCollections(t *testing.T, app core.App) {
 			&core.DateField{Name: "started_at"},
 			&core.DateField{Name: "ended_at"},
 			&core.NumberField{Name: "winner_team", OnlyInt: true},
+			&core.BoolField{Name: "is_team_game"},
+			&core.NumberField{Name: "score_limit", OnlyInt: true},
+			&core.JSONField{Name: "team_scores", MaxSize: 1 << 14},
 			&core.TextField{Name: "score_summary"},
+			&core.TextField{Name: "dedup_key"},
 			&core.AutodateField{Name: "created", OnCreate: true},
 		)
+		c.AddIndex("idx_games_dedup_key", true, "dedup_key", "dedup_key != ''")
 		if err := app.Save(c); err != nil {
 			t.Fatalf("save games: %v", err)
 		}
@@ -70,6 +75,13 @@ func ensureCollections(t *testing.T, app core.App) {
 			&core.NumberField{Name: "deaths", OnlyInt: true},
 			&core.NumberField{Name: "assists", OnlyInt: true},
 			&core.NumberField{Name: "score", OnlyInt: true},
+			&core.NumberField{Name: "ctf_score", OnlyInt: true},
+			&core.NumberField{Name: "team_kills", OnlyInt: true},
+			&core.NumberField{Name: "suicides", OnlyInt: true},
+			&core.NumberField{Name: "kill_streak", OnlyInt: true},
+			&core.NumberField{Name: "multikill", OnlyInt: true},
+			&core.NumberField{Name: "shots_fired", OnlyInt: true},
+			&core.NumberField{Name: "shots_hit", OnlyInt: true},
 			&core.NumberField{Name: "time_alive_ms", OnlyInt: true},
 			&core.AutodateField{Name: "created", OnCreate: true},
 		)

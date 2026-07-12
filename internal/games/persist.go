@@ -1,15 +1,20 @@
 package games
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/Stewball32/xemu-cartographer/internal/series"
 )
 
-// PlayerStat is one player's per-game line for a finished contest.
+// PlayerStat is one player's per-game line for a finished contest. Kills /
+// Deaths / Assists / Score / Team are the core line; the remaining counters are
+// objective/detail stats the scraper reads per player (zero when the active
+// gametype doesn't populate a given one).
 type PlayerStat struct {
 	Gamertag    string
 	Team        int
@@ -17,13 +22,32 @@ type PlayerStat struct {
 	Deaths      int
 	Assists     int
 	Score       int
+	CTFScore    int
+	TeamKills   int
+	Suicides    int
+	KillStreak  int
+	Multikill   int
+	ShotsFired  int
+	ShotsHit    int
 	TimeAliveMs int
+}
+
+// TeamScore is one team's final score, stored structured on the game so
+// consumers (Discord /stats, standings) don't parse ScoreSummary.
+type TeamScore struct {
+	Team  int `json:"team"`
+	Score int `json:"score"`
 }
 
 // FinishedGame is the persistence input for one completed contest, assembled
 // from the scraper's Live→Ready `cache.PreviousGame` data + the owning
 // container. An empty SeriesID auto-creates a 1-game series categorized from
 // VariantName (M13b: "if no series exists, create a 1-game series").
+//
+// DedupKey makes the write idempotent: when set, PersistFinishedGame no-ops if
+// a game with the same key already exists (see the func doc). The scraper
+// derives a stable-per-match key so re-processing the same captured
+// end-of-match snapshot never double-writes.
 type FinishedGame struct {
 	SeriesID        string
 	Container       string
@@ -34,7 +58,11 @@ type FinishedGame struct {
 	StartedAt       time.Time
 	EndedAt         time.Time
 	WinnerTeam      *int
+	IsTeamGame      bool
+	ScoreLimit      int
+	TeamScores      []TeamScore
 	ScoreSummary    string
+	DedupKey        string
 	Players         []PlayerStat
 }
 
@@ -52,6 +80,11 @@ type Result struct {
 	EventsStamped  int
 	SeriesStanding series.Standing
 	RatingsUpdated int
+
+	// Duplicate is true when the write was skipped because a game with the same
+	// DedupKey already existed (idempotent no-op). GameID / SeriesID then point
+	// at the pre-existing rows and no new rows / chain effects were applied.
+	Duplicate bool
 }
 
 // PersistFinishedGame writes one `games` row + N `game_players` rows for a
@@ -66,8 +99,28 @@ type Result struct {
 // error so a persistence hiccup never stalls the scraper loop. Errors are
 // surfaced (with the game id already in Result) so tests catch regressions and
 // the caller can decide how loud to be.
+//
+// Idempotency: when fg.DedupKey is set and a game with that key already exists,
+// this is a no-op that returns the existing ids with Result.Duplicate=true — no
+// second game row, no duplicate players, no re-run of the series/rating chain.
+// The check runs before any write (including series auto-creation), so a
+// re-processed match never leaves an orphan series behind. An empty DedupKey
+// disables the guard (always inserts) — the pre-idempotency behavior.
 func PersistFinishedGame(app core.App, fg FinishedGame) (Result, error) {
 	var res Result
+
+	// Idempotency guard — skip the whole write if this match was already
+	// persisted. Cheap indexed lookup on the partial-unique dedup_key column.
+	if fg.DedupKey != "" {
+		if existing, err := app.FindFirstRecordByFilter(
+			"games", "dedup_key = {:k}", dbx.Params{"k": fg.DedupKey},
+		); err == nil && existing != nil {
+			res.GameID = existing.Id
+			res.SeriesID = existing.GetString("series")
+			res.Duplicate = true
+			return res, nil
+		}
+	}
 
 	seriesID := fg.SeriesID
 	if seriesID == "" {
@@ -100,7 +153,15 @@ func PersistFinishedGame(app core.App, fg FinishedGame) (Result, error) {
 	if fg.WinnerTeam != nil {
 		g.Set("winner_team", *fg.WinnerTeam)
 	}
+	g.Set("is_team_game", fg.IsTeamGame)
+	g.Set("score_limit", fg.ScoreLimit)
+	if len(fg.TeamScores) > 0 {
+		if b, err := json.Marshal(fg.TeamScores); err == nil {
+			g.Set("team_scores", json.RawMessage(b))
+		}
+	}
 	g.Set("score_summary", fg.ScoreSummary)
+	g.Set("dedup_key", fg.DedupKey)
 	if err := app.Save(g); err != nil {
 		return res, fmt.Errorf("games.PersistFinishedGame: save game: %w", err)
 	}
@@ -119,6 +180,13 @@ func PersistFinishedGame(app core.App, fg FinishedGame) (Result, error) {
 		pr.Set("deaths", p.Deaths)
 		pr.Set("assists", p.Assists)
 		pr.Set("score", p.Score)
+		pr.Set("ctf_score", p.CTFScore)
+		pr.Set("team_kills", p.TeamKills)
+		pr.Set("suicides", p.Suicides)
+		pr.Set("kill_streak", p.KillStreak)
+		pr.Set("multikill", p.Multikill)
+		pr.Set("shots_fired", p.ShotsFired)
+		pr.Set("shots_hit", p.ShotsHit)
 		pr.Set("time_alive_ms", p.TimeAliveMs)
 		if err := app.Save(pr); err != nil {
 			return res, fmt.Errorf("games.PersistFinishedGame: save game_player %q: %w", p.Gamertag, err)

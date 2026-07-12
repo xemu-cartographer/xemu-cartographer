@@ -32,8 +32,19 @@ func ensureCollections(t *testing.T, app core.App) {
 		c := core.NewBaseCollection("games")
 		c.Fields.Add(
 			&core.RelationField{Name: "series", Required: true, CollectionId: seriesCol.Id, MaxSelect: 1},
+			&core.TextField{Name: "container"},
+			&core.TextField{Name: "host_machine_name"},
+			&core.TextField{Name: "map"},
 			&core.TextField{Name: "gametype"},
+			&core.TextField{Name: "variant_name"},
+			&core.DateField{Name: "started_at"},
+			&core.DateField{Name: "ended_at"},
 			&core.NumberField{Name: "winner_team", OnlyInt: true},
+			&core.BoolField{Name: "is_team_game"},
+			&core.NumberField{Name: "score_limit", OnlyInt: true},
+			&core.JSONField{Name: "team_scores", MaxSize: 1 << 14},
+			&core.TextField{Name: "score_summary"},
+			&core.TextField{Name: "dedup_key"},
 			&core.AutodateField{Name: "created", OnCreate: true},
 		)
 		if err := app.Save(c); err != nil {
@@ -52,11 +63,32 @@ func ensureCollections(t *testing.T, app core.App) {
 			&core.NumberField{Name: "deaths", OnlyInt: true},
 			&core.NumberField{Name: "assists", OnlyInt: true},
 			&core.NumberField{Name: "score", OnlyInt: true},
+			&core.NumberField{Name: "ctf_score", OnlyInt: true},
+			&core.NumberField{Name: "team_kills", OnlyInt: true},
+			&core.NumberField{Name: "suicides", OnlyInt: true},
+			&core.NumberField{Name: "kill_streak", OnlyInt: true},
+			&core.NumberField{Name: "multikill", OnlyInt: true},
+			&core.NumberField{Name: "shots_fired", OnlyInt: true},
+			&core.NumberField{Name: "shots_hit", OnlyInt: true},
 			&core.NumberField{Name: "time_alive_ms", OnlyInt: true},
 			&core.AutodateField{Name: "created", OnCreate: true},
 		)
 		if err := app.Save(c); err != nil {
 			t.Fatalf("save game_players: %v", err)
+		}
+	}
+
+	if _, err := app.FindCollectionByNameOrId("ratings"); err != nil {
+		c := core.NewBaseCollection("ratings")
+		c.Fields.Add(
+			&core.TextField{Name: "gamertag", Required: true},
+			&core.TextField{Name: "gametype", Required: true},
+			&core.NumberField{Name: "rating"},
+			&core.NumberField{Name: "games", OnlyInt: true},
+			&core.AutodateField{Name: "created", OnCreate: true},
+		)
+		if err := app.Save(c); err != nil {
+			t.Fatalf("save ratings: %v", err)
 		}
 	}
 }

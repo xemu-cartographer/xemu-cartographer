@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"fmt"
 	"log"
 	"time"
 
@@ -71,8 +72,24 @@ func finishedGameFromGameData(name string, gd *scraper.GameData, endedAt time.Ti
 		Gametype:     gd.Gametype,
 		VariantName:  gd.VariantName,
 		EndedAt:      endedAt,
+		IsTeamGame:   gd.IsTeamGame,
+		ScoreLimit:   int(gd.ScoreLimit),
 		ScoreSummary: renderScoreSummary(gd),
 	}
+
+	// Structured final team scores (so consumers don't parse ScoreSummary).
+	for _, ts := range gd.TeamScores {
+		fg.TeamScores = append(fg.TeamScores, games.TeamScore{
+			Team:  int(ts.Team),
+			Score: int(ts.Score),
+		})
+	}
+
+	// Idempotency key — stable for one match capture (the deferred persist
+	// reads a single cache.PreviousGame whose EndedAt is fixed at capture
+	// time), unique across matches (different containers / end times). Lets
+	// PersistFinishedGame skip a re-processed end-of-match snapshot.
+	fg.DedupKey = dedupKey(name, endedAt, gd.Map, gd.Gametype)
 
 	// Host machine name: the local machine in the system-link roster.
 	for _, m := range gd.Machines {
@@ -101,14 +118,29 @@ func finishedGameFromGameData(name string, gd *scraper.GameData, endedAt time.Ti
 
 	for _, p := range gd.Players {
 		fg.Players = append(fg.Players, games.PlayerStat{
-			Gamertag: p.Name,
-			Team:     int(p.Team),
-			Kills:    int(p.Kills),
-			Deaths:   int(p.Deaths),
-			Assists:  int(p.Assists),
-			Score:    int(p.Score),
+			Gamertag:   p.Name,
+			Team:       int(p.Team),
+			Kills:      int(p.Kills),
+			Deaths:     int(p.Deaths),
+			Assists:    int(p.Assists),
+			Score:      int(p.Score),
+			CTFScore:   int(p.CTFScore),
+			TeamKills:  int(p.TeamKills),
+			Suicides:   int(p.Suicides),
+			KillStreak: int(p.KillStreak),
+			Multikill:  int(p.Multikill),
+			ShotsFired: int(p.ShotsFired),
+			ShotsHit:   int(p.ShotsHit),
 		})
 	}
 
 	return fg, true
+}
+
+// dedupKey builds the stable-per-match idempotency key persisted on the game
+// row (games.dedup_key). container + end time + map + gametype uniquely
+// identifies a finished match without depending on the (possibly zero) start
+// time. RFC3339Nano + UTC keeps it canonical across marshal round-trips.
+func dedupKey(container string, endedAt time.Time, gmap, gametype string) string {
+	return fmt.Sprintf("%s|%s|%s|%s", container, endedAt.UTC().Format(time.RFC3339Nano), gmap, gametype)
 }
